@@ -1,0 +1,655 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CBIR - Recherche d'Images par Similarité Visuelle (Sujet 13)</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- FontAwesome Icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap');
+        body { font-family: 'Inter', sans-serif; }
+        .custom-scrollbar::-webkit-scrollbar { width: 6px; height: 6px; }
+        .custom-scrollbar::-webkit-scrollbar-track { background: #f1f5f9; border-radius: 4px; }
+        .custom-scrollbar::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+        .custom-scrollbar::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen">
+
+    <!-- En-tête -->
+    <header class="bg-gradient-to-r from-blue-700 via-indigo-700 to-purple-800 text-white shadow-lg sticky top-0 z-50">
+        <div class="max-w-7xl mx-auto px-4 py-4 sm:px-6 lg:px-8 flex flex-col md:flex-row justify-between items-center gap-4">
+            <div class="flex items-center space-x-3">
+                <div class="w-11 h-11 bg-white/10 rounded-xl flex items-center justify-center backdrop-blur-sm border border-white/20">
+                    <i class="fa-solid fa-camera-viewfinder text-2xl text-blue-200"></i>
+                </div>
+                <div>
+                    <h1 class="text-xl sm:text-2xl font-bold tracking-tight">Vision par Ordinateur <span class="text-blue-300 font-light">| Sujet 13</span></h1>
+                    <p class="text-xs text-blue-100">Image Search by Visual Similarity &bull; Caltech 101 Dataset</p>
+                </div>
+            </div>
+            <div class="flex items-center gap-2 sm:gap-4 text-xs sm:text-sm">
+                <span class="bg-white/15 px-3 py-1.5 rounded-full border border-white/20 flex items-center gap-2 backdrop-blur-sm">
+                    <i class="fa-solid fa-images text-blue-300"></i>
+                    <strong>{{ total_images }}</strong> images
+                </span>
+                <span class="bg-white/15 px-3 py-1.5 rounded-full border border-white/20 flex items-center gap-2 backdrop-blur-sm">
+                    <i class="fa-solid fa-layer-group text-purple-300"></i>
+                    <strong>{{ total_categories }}</strong> classes
+                </span>
+                    <span class="bg-white/15 px-3 py-1.5 rounded-full border border-white/20 flex items-center gap-2 backdrop-blur-sm">
+                    <i class="fa-solid fa-microchip text-emerald-300"></i>
+                    {% if cnn_available %}Classique ou CNN{% else %}Classique{% endif %}
+                </span>
+                <button onclick="pickRandomQuery()" class="bg-amber-400 hover:bg-amber-300 text-slate-900 font-semibold px-3 py-1.5 rounded-lg shadow transition flex items-center gap-2">
+                    <i class="fa-solid fa-dice"></i> Image Aléatoire
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- Conteneur Principal -->
+    <main class="max-w-7xl mx-auto px-4 py-6 sm:px-6 lg:px-8">
+        
+        <!-- Workflow Pipeline Info Cards -->
+        <div class="grid grid-cols-1 md:grid-cols-4 gap-3 mb-6">
+            <div class="bg-white p-3.5 rounded-xl border border-slate-200 shadow-sm flex items-start space-x-3">
+                <div class="w-8 h-8 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center font-bold text-sm shrink-0">1</div>
+                <div>
+                    <h4 class="text-xs font-bold text-slate-700 uppercase tracking-wider">Prétraitement</h4>
+                    <p class="text-xs text-slate-500">Redimensionnement 128×128 & Conversion HSV / Niveaux de gris</p>
+                </div>
+            </div>
+            <div class="bg-white p-3.5 rounded-xl border border-slate-200 shadow-sm flex items-start space-x-3">
+                <div class="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center font-bold text-sm shrink-0">2</div>
+                <div>
+                    <h4 class="text-xs font-bold text-slate-700 uppercase tracking-wider">Caractéristiques</h4>
+                    <p class="text-xs text-slate-500">Histogramme HSV (3D) + Texture GLCM (Haralick) & LBP</p>
+                </div>
+            </div>
+            <div class="bg-white p-3.5 rounded-xl border border-slate-200 shadow-sm flex items-start space-x-3">
+                <div class="w-8 h-8 rounded-lg bg-purple-50 text-purple-600 flex items-center justify-center font-bold text-sm shrink-0">3</div>
+                <div>
+                    <h4 class="text-xs font-bold text-slate-700 uppercase tracking-wider">Indexation</h4>
+                    <p class="text-xs text-slate-500">Matrice de référence (391 dims) pré-calculée en mémoire</p>
+                </div>
+            </div>
+            <div class="bg-white p-3.5 rounded-xl border border-slate-200 shadow-sm flex items-start space-x-3">
+                <div class="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center font-bold text-sm shrink-0">4</div>
+                <div>
+                    <h4 class="text-xs font-bold text-slate-700 uppercase tracking-wider">Reconnaissance</h4>
+                    <p class="text-xs text-slate-500">Moteur classique (4 distances) ou CNN EfficientNetB0 (cosinus)</p>
+                </div>
+            </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+
+            <!-- Colonne Gauche : Sélection & Paramètres (5 cols) -->
+            <div class="lg:col-span-5 space-y-6">
+
+                <!-- Sélecteur de Requête (Onglets) -->
+                <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+                    <div class="border-b border-slate-200 bg-slate-50/70 p-2 flex gap-2">
+                        <button id="tab-dataset-btn" onclick="switchQueryTab('dataset')" class="flex-1 py-2 px-3 text-xs sm:text-sm font-semibold rounded-lg bg-white shadow-sm text-blue-700 transition flex items-center justify-center gap-2">
+                            <i class="fa-solid fa-database"></i> Parcourir Caltech-101
+                        </button>
+                        <button id="tab-upload-btn" onclick="switchQueryTab('upload')" class="flex-1 py-2 px-3 text-xs sm:text-sm font-semibold rounded-lg text-slate-600 hover:text-slate-800 transition flex items-center justify-center gap-2">
+                            <i class="fa-solid fa-cloud-arrow-up"></i> Uploader une image
+                        </button>
+                    </div>
+
+                    <div class="p-4">
+                        <!-- Onglet 1 : Sélection dans le Dataset -->
+                        <div id="tab-dataset" class="space-y-4">
+                            <div>
+                                <label class="block text-xs font-semibold text-slate-600 mb-1">Sélectionner une catégorie :</label>
+                                <div class="relative">
+                                    <select id="category-select" onchange="onCategoryChanged()" class="w-full text-sm bg-slate-50 border border-slate-300 rounded-lg p-2.5 pr-8 focus:ring-2 focus:ring-blue-500 focus:outline-none">
+                                        {% for cat in categories %}
+                                        <option value="{{ cat }}">{{ cat }}</option>
+                                        {% endfor %}
+                                    </select>
+                                </div>
+                            </div>
+
+                            <div>
+                                <label class="block text-xs font-semibold text-slate-600 mb-1">Choisir une image de test :</label>
+                                <div id="category-thumbnails" class="grid grid-cols-6 gap-2 max-h-44 overflow-y-auto p-1 bg-slate-50 rounded-xl border border-slate-200 custom-scrollbar">
+                                    <p class="col-span-6 text-xs text-center text-slate-400 py-6">Chargement des vignettes...</p>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Onglet 2 : Upload d'image -->
+                        <div id="tab-upload" class="hidden space-y-4">
+                            <input type="file" id="file-input" accept="image/*" class="hidden" onchange="onFileSelected(event)">
+                            <div id="drop-zone" onclick="document.getElementById('file-input').click()" class="border-2 border-dashed border-slate-300 hover:border-blue-500 rounded-xl p-6 text-center cursor-pointer transition bg-slate-50/50 hover:bg-blue-50/30">
+                                <i class="fa-solid fa-image text-4xl text-slate-400 mb-2"></i>
+                                <p class="text-xs sm:text-sm font-medium text-slate-700">Cliquez ou glissez une image ici</p>
+                                <p class="text-xs text-slate-400 mt-1">PNG, JPG, JPEG, BMP (max 16 MB)</p>
+                            </div>
+                            <div id="upload-preview-container" class="hidden text-center">
+                                <img id="upload-preview" src="" alt="Aperçu" class="max-h-40 mx-auto rounded-lg border border-slate-200 shadow-sm">
+                                <p id="upload-filename" class="text-xs text-slate-500 mt-1 font-mono"></p>
+                                <button type="button" id="new-photo-btn" onclick="importNewPhoto()" class="mt-3 inline-flex items-center justify-center gap-2 px-4 py-2 bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-semibold rounded-lg border border-blue-200 transition cursor-pointer">
+                                    <i class="fa-solid fa-cloud-arrow-up"></i> Importer une nouvelle photo
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Panneau des Paramètres CBIR -->
+                <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-4">
+                    <h3 class="text-sm font-bold text-slate-800 flex items-center justify-between">
+                        <span class="flex items-center gap-2"><i class="fa-solid fa-sliders text-indigo-600"></i> Paramètres du Moteur CBIR</span>
+                        <span class="text-xs font-normal text-slate-400">Phase 4</span>
+                    </h3>
+
+                    <div>
+                        <label for="engine-select" class="block text-xs font-semibold text-slate-600 mb-1.5">Moteur utilisé :</label>
+                        <select id="engine-select" onchange="onEngineChanged()" class="w-full text-sm bg-slate-50 border border-slate-300 rounded-lg p-2.5 focus:ring-2 focus:ring-blue-500 focus:outline-none">
+                            <option value="classic" selected>Classique — couleur, texture, hybride ou concaténé</option>
+                            {% if cnn_available %}
+                            <option value="cnn">CNN — EfficientNetB0 (distance cosinus)</option>
+                            {% else %}
+                            <option value="cnn" disabled>CNN — EfficientNetB0 indisponible (index absent)</option>
+                            {% endif %}
+                        </select>
+                        <p class="text-[11px] text-slate-400 mt-1">
+                            <i class="fa-solid fa-circle-info text-blue-500"></i>
+                            Le moteur est choisi explicitement. La présence de l'index CNN ne remplace pas le moteur classique.
+                        </p>
+                    </div>
+
+                    <div id="cnn-params-note" class="hidden rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-900">
+                        <p class="font-semibold">EfficientNetB0 — comparaison cosinus uniquement</p>
+                        <p class="mt-1 text-emerald-800">Les distances Bhattacharyya, Euclidienne et Chi-deux, ainsi que les descripteurs HSV / LBP / GLCM, ne sont pas utilisés par ce moteur. Seul le nombre de résultats (Top-N) s'applique.</p>
+                    </div>
+
+                    <div id="classic-params" class="space-y-4">
+                    <!-- Métrique de distance -->
+                    <div>
+                        <label for="metric-select" class="block text-xs font-semibold text-slate-600 mb-1.5">Métrique de Distance / Similarité :</label>
+                        <select id="metric-select" class="w-full text-sm bg-slate-50 border border-slate-300 rounded-lg p-2.5 focus:ring-2 focus:ring-blue-500 focus:outline-none">
+                            <option value="bhattacharyya" selected>Distance de Bhattacharyya (Recommandée pour histogrammes)</option>
+                            <option value="euclidean">Distance Euclidienne (L2 standard)</option>
+                            <option value="chi_square">Distance du Chi-Deux (Chi-Square &chi;&sup2;)</option>
+                            <option value="cosine">Similarité / Distance Cosinus</option>
+                        </select>
+                        <p id="metric-help" class="text-[11px] text-slate-400 mt-1">
+                            <i class="fa-solid fa-circle-info text-blue-500"></i>
+                            <strong>Bhattacharyya</strong> compare le chevauchement entre les distributions sélectionnées.
+                        </p>
+                    </div>
+
+                    <!-- Mode de Caractéristiques -->
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-600 mb-1.5">Signature Visuelle (Features) :</label>
+                        <div class="grid grid-cols-2 gap-2 text-xs">
+                            <label class="flex items-center p-2 rounded-lg border border-slate-200 cursor-pointer bg-slate-50 hover:bg-slate-100">
+                                <input type="radio" name="feat-mode" value="hybrid" checked onchange="toggleWeightSliders()" class="text-blue-600 focus:ring-0 mr-2">
+                                <span class="font-medium text-slate-700">Hybride (Couleur + Texture)</span>
+                            </label>
+                            <label class="flex items-center p-2 rounded-lg border border-slate-200 cursor-pointer bg-slate-50 hover:bg-slate-100">
+                                <input type="radio" name="feat-mode" value="color" onchange="toggleWeightSliders()" class="text-blue-600 focus:ring-0 mr-2">
+                                <span class="font-medium text-slate-700">Couleur HSV Seule</span>
+                            </label>
+                            <label class="flex items-center p-2 rounded-lg border border-slate-200 cursor-pointer bg-slate-50 hover:bg-slate-100">
+                                <input type="radio" name="feat-mode" value="texture" onchange="toggleWeightSliders()" class="text-blue-600 focus:ring-0 mr-2">
+                                <span class="font-medium text-slate-700">Texture LBP+GLCM Seule</span>
+                            </label>
+                            <label class="flex items-center p-2 rounded-lg border border-slate-200 cursor-pointer bg-slate-50 hover:bg-slate-100">
+                                <input type="radio" name="feat-mode" value="combined" onchange="toggleWeightSliders()" class="text-blue-600 focus:ring-0 mr-2">
+                                <span class="font-medium text-slate-700">Concaténé Global</span>
+                            </label>
+                        </div>
+                    </div>
+
+                    <!-- Sliders Poids Couleur vs Texture -->
+                    <div id="weights-container" class="space-y-2 pt-2 border-t border-slate-100">
+                        <div class="flex justify-between text-xs">
+                            <span class="text-slate-600 font-medium">Pondération Couleur HSV : <strong id="color-weight-val" class="text-blue-600">65%</strong></span>
+                            <span class="text-slate-600 font-medium">Pondération Texture : <strong id="texture-weight-val" class="text-indigo-600">35%</strong></span>
+                        </div>
+                        <input type="range" id="weight-slider" min="0" max="100" value="65" oninput="onWeightSliderChange(this.value)" class="w-full accent-blue-600 cursor-pointer">
+                    </div>
+                    </div>
+
+                    <!-- Top-K -->
+                    <div class="flex items-center justify-between pt-2 border-t border-slate-100">
+                        <label class="text-xs font-semibold text-slate-600">Nombre d'images similaires (Top-N) :</label>
+                        <select id="top-k-select" class="text-xs bg-slate-50 border border-slate-300 rounded-lg py-1.5 px-3 focus:ring-2 focus:ring-blue-500">
+                            <option value="5">Top 5</option>
+                            <option value="10" selected>Top 10</option>
+                            <option value="15">Top 15</option>
+                            <option value="20">Top 20</option>
+                            <option value="30">Top 30</option>
+                        </select>
+                    </div>
+
+                    <!-- Bouton Lancer la Recherche -->
+                    <button id="search-btn" onclick="executeSearch()" class="w-full py-3 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-bold rounded-xl shadow-md transition flex items-center justify-center gap-2">
+                        <i class="fa-solid fa-magnifying-glass"></i> Lancer la Recherche par Similarité
+                    </button>
+                </div>
+
+            </div>
+
+            <!-- Colonne Droite : Requête Actuelle & Résultats (7 cols) -->
+            <div class="lg:col-span-7 space-y-6">
+
+                <!-- Analyse Visuelle de la Requête -->
+                <div id="query-analysis-card" class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 hidden">
+                    <h3 id="query-analysis-title" class="text-sm font-bold text-slate-800 mb-3 flex items-center gap-2">
+                        <i class="fa-solid fa-fingerprint text-blue-600"></i> Signature visuelle de la requête
+                    </h3>
+                    <div class="flex flex-col sm:flex-row gap-4 items-center">
+                        <div class="relative shrink-0">
+                            <img id="query-result-img" src="" alt="Image Requête" class="w-28 h-28 object-cover rounded-xl border-2 border-blue-500 shadow-md">
+                            <span id="query-cat-badge" class="absolute -bottom-2 left-1/2 -translate-x-1/2 bg-blue-600 text-white text-[10px] font-bold px-2 py-0.5 rounded-full whitespace-nowrap shadow">
+                                Inconnue
+                            </span>
+                        </div>
+                        <div class="flex-1 w-full space-y-2 text-xs">
+                            <p id="applied-config" class="text-[11px] font-semibold text-indigo-700 bg-indigo-50 border border-indigo-100 rounded-lg px-2.5 py-1.5"></p>
+                            <div id="classic-signature-stats" class="grid grid-cols-2 gap-2 bg-slate-50 p-2.5 rounded-xl border border-slate-200">
+                                <div><span class="text-slate-500">Moyenne HSV :</span> <strong id="query-hsv-val" class="text-slate-800">--</strong></div>
+                                <div><span class="text-slate-500">Homogénéité GLCM :</span> <strong id="query-homog-val" class="text-indigo-600">--</strong></div>
+                                <div><span class="text-slate-500">Contraste GLCM :</span> <strong id="query-contrast-val" class="text-slate-800">--</strong></div>
+                                <div><span class="text-slate-500">Énergie ASM :</span> <strong id="query-energy-val" class="text-slate-800">--</strong></div>
+                            </div>
+                            <div class="flex items-center justify-between text-[11px] text-slate-400 pt-1">
+                                <span><i class="fa-solid fa-clock text-slate-400"></i> Temps de recherche : <strong id="search-time-val" class="text-emerald-600 font-bold">-- ms</strong></span>
+                                <span id="precision-badge-container"></span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Galerie des Résultats -->
+                <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5">
+                    <div class="flex items-center justify-between mb-4 border-b border-slate-100 pb-3">
+                        <h3 class="text-sm font-bold text-slate-800 flex items-center gap-2">
+                            <i class="fa-solid fa-grid-2 text-purple-600"></i> Images les Plus Similaires
+                        </h3>
+                        <span id="results-count-badge" class="text-xs bg-slate-100 text-slate-600 px-2.5 py-1 rounded-full font-medium">0 résultat</span>
+                    </div>
+
+                    <!-- Loader Spinner -->
+                    <div id="search-loader" class="hidden py-16 text-center space-y-3">
+                        <i class="fa-solid fa-circle-notch fa-spin text-4xl text-blue-600"></i>
+                        <p class="text-xs font-medium text-slate-500">Calcul matriciel des distances vectorisées...</p>
+                    </div>
+
+                    <!-- Placeholder état initial -->
+                    <div id="results-placeholder" class="py-16 text-center space-y-3">
+                        <div class="w-16 h-16 rounded-full bg-slate-100 mx-auto flex items-center justify-center text-slate-400">
+                            <i class="fa-solid fa-image text-2xl"></i>
+                        </div>
+                        <p class="text-sm font-medium text-slate-600">Aucune recherche effectuée pour le moment</p>
+                        <p class="text-xs text-slate-400 max-w-sm mx-auto">Sélectionnez une image de la base Caltech-101 ou uploadez votre propre image pour trouver les images les plus similaires.</p>
+                    </div>
+
+                    <!-- Grille des Résultats -->
+                    <div id="results-grid" class="hidden grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+                        <!-- Rempli dynamiquement en JS -->
+                    </div>
+                </div>
+
+            </div>
+
+        </div>
+
+    </main>
+
+    <!-- Modal Visionneuse Plein Écran -->
+    <div id="image-modal" onclick="closeModal()" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="max-w-2xl bg-white rounded-2xl overflow-hidden shadow-2xl" onclick="event.stopPropagation()">
+            <img id="modal-img" src="" alt="Agrandissement" class="w-full max-h-[75vh] object-contain bg-slate-900">
+            <div class="p-4 bg-white flex justify-between items-center">
+                <div>
+                    <h4 id="modal-title" class="text-sm font-bold text-slate-800">--</h4>
+                    <p id="modal-subtitle" class="text-xs text-slate-500 font-mono">--</p>
+                </div>
+                <button onclick="closeModal()" class="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-semibold">
+                    Fermer
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Scripts Logique Métier UI -->
+    <script>
+        let currentSelectedImagePath = null;
+        let currentUploadedFile = null;
+        let activeTab = 'dataset';
+
+        // Initialisation au chargement
+        const METRIC_HELP = {
+            bhattacharyya: "<strong>Bhattacharyya</strong> compare le chevauchement entre les distributions sélectionnées.",
+            euclidean: "<strong>Euclidienne</strong> mesure l'écart L2 entre les vecteurs sélectionnés.",
+            chi_square: "<strong>Chi-deux</strong> accentue les écarts relatifs entre bins d'histogramme.",
+            cosine: "<strong>Cosinus</strong> compare l'orientation des vecteurs, indépendamment de leur norme."
+        };
+
+        const ENGINE_LABELS = {
+            classic: "Classique",
+            cnn: "CNN EfficientNetB0"
+        };
+        const METRIC_LABELS = {
+            bhattacharyya: "Bhattacharyya",
+            euclidean: "Euclidienne",
+            chi_square: "Chi-deux",
+            cosine: "Cosinus"
+        };
+        const MODE_LABELS = {
+            hybrid: "Hybride",
+            color: "Couleur HSV",
+            texture: "Texture LBP+GLCM",
+            combined: "Concaténé global",
+            EfficientNetB0: "Embeddings EfficientNetB0"
+        };
+
+        document.addEventListener("DOMContentLoaded", () => {
+            onEngineChanged();
+            const metricSelect = document.getElementById("metric-select");
+            metricSelect.addEventListener("change", () => {
+                const help = document.getElementById("metric-help");
+                help.innerHTML = '<i class="fa-solid fa-circle-info text-blue-500"></i> ' + (METRIC_HELP[metricSelect.value] || "");
+            });
+            onCategoryChanged();
+        });
+
+        function onEngineChanged() {
+            const engine = document.getElementById("engine-select").value;
+            const classicPanel = document.getElementById("classic-params");
+            const cnnNote = document.getElementById("cnn-params-note");
+            if (engine === "cnn") {
+                classicPanel.classList.add("hidden");
+                cnnNote.classList.remove("hidden");
+            } else {
+                classicPanel.classList.remove("hidden");
+                cnnNote.classList.add("hidden");
+                toggleWeightSliders();
+            }
+        }
+
+        function switchQueryTab(tab) {
+            activeTab = tab;
+            const btnDataset = document.getElementById('tab-dataset-btn');
+            const btnUpload = document.getElementById('tab-upload-btn');
+            const tabDataset = document.getElementById('tab-dataset');
+            const tabUpload = document.getElementById('tab-upload');
+
+            if (tab === 'dataset') {
+                btnDataset.className = "flex-1 py-2 px-3 text-xs sm:text-sm font-semibold rounded-lg bg-white shadow-sm text-blue-700 transition flex items-center justify-center gap-2";
+                btnUpload.className = "flex-1 py-2 px-3 text-xs sm:text-sm font-semibold rounded-lg text-slate-600 hover:text-slate-800 transition flex items-center justify-center gap-2";
+                tabDataset.classList.remove('hidden');
+                tabUpload.classList.add('hidden');
+            } else {
+                btnUpload.className = "flex-1 py-2 px-3 text-xs sm:text-sm font-semibold rounded-lg bg-white shadow-sm text-blue-700 transition flex items-center justify-center gap-2";
+                btnDataset.className = "flex-1 py-2 px-3 text-xs sm:text-sm font-semibold rounded-lg text-slate-600 hover:text-slate-800 transition flex items-center justify-center gap-2";
+                tabUpload.classList.remove('hidden');
+                tabDataset.classList.add('hidden');
+            }
+        }
+
+        async function onCategoryChanged() {
+            const cat = document.getElementById("category-select").value;
+            const container = document.getElementById("category-thumbnails");
+            container.innerHTML = '<p class="col-span-6 text-xs text-center text-slate-400 py-6"><i class="fa-solid fa-spinner fa-spin"></i> Chargement...</p>';
+
+            try {
+                const res = await fetch(`/api/category-images/${encodeURIComponent(cat)}`);
+                const data = await res.json();
+                container.innerHTML = "";
+
+                data.images.forEach((imgPath, idx) => {
+                    const div = document.createElement("div");
+                    div.className = `relative cursor-pointer rounded-lg overflow-hidden border-2 transition transform hover:scale-105 ${idx === 0 ? 'border-blue-600 ring-2 ring-blue-300' : 'border-transparent'}`;
+                    div.innerHTML = `<img src="/dataset-image/${imgPath}" alt="${cat}" class="w-full h-12 object-cover">`;
+                    div.onclick = () => selectThumbnail(imgPath, div);
+                    container.appendChild(div);
+
+                    if (idx === 0) {
+                        currentSelectedImagePath = imgPath;
+                    }
+                });
+            } catch (err) {
+                container.innerHTML = '<p class="col-span-6 text-xs text-center text-red-500 py-4">Erreur de chargement.</p>';
+            }
+        }
+
+        function selectThumbnail(imgPath, element) {
+            currentSelectedImagePath = imgPath;
+            const thumbnails = document.getElementById("category-thumbnails").children;
+            for (let t of thumbnails) {
+                t.className = "relative cursor-pointer rounded-lg overflow-hidden border-2 border-transparent transition transform hover:scale-105";
+            }
+            element.className = "relative cursor-pointer rounded-lg overflow-hidden border-2 border-blue-600 ring-2 ring-blue-300 transition transform hover:scale-105";
+        }
+
+        function onFileSelected(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+            currentUploadedFile = file;
+
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                document.getElementById("upload-preview").src = e.target.result;
+                document.getElementById("upload-filename").innerText = `${file.name} (${Math.round(file.size / 1024)} KB)`;
+                document.getElementById("upload-preview-container").classList.remove("hidden");
+                document.getElementById("drop-zone").classList.add("hidden");
+            };
+            reader.readAsDataURL(file);
+        }
+
+        function importNewPhoto() {
+            const fileInput = document.getElementById("file-input");
+            fileInput.value = "";
+            fileInput.click();
+        }
+
+        function toggleWeightSliders() {
+            const mode = document.querySelector('input[name="feat-mode"]:checked').value;
+            const container = document.getElementById("weights-container");
+            if (mode === "hybrid") {
+                container.classList.remove("hidden");
+            } else {
+                container.classList.add("hidden");
+            }
+        }
+
+        function onWeightSliderChange(val) {
+            const colorW = parseInt(val);
+            const textW = 100 - colorW;
+            document.getElementById("color-weight-val").innerText = `${colorW}%`;
+            document.getElementById("texture-weight-val").innerText = `${textW}%`;
+        }
+
+        async function pickRandomQuery() {
+            try {
+                const res = await fetch("/api/random-image");
+                const data = await res.json();
+                // Basculer sur l'onglet dataset
+                switchQueryTab("dataset");
+                document.getElementById("category-select").value = data.category;
+                await onCategoryChanged();
+                currentSelectedImagePath = data.path;
+                executeSearch();
+            } catch (e) {
+                console.error(e);
+            }
+        }
+
+        async function executeSearch() {
+            const mode = document.querySelector('input[name="feat-mode"]:checked').value;
+            const metric = document.getElementById("metric-select").value;
+            const topK = document.getElementById("top-k-select").value;
+            const colorWeight = parseInt(document.getElementById("weight-slider").value) / 100.0;
+            const textureWeight = 1.0 - colorWeight;
+
+            const engine = document.getElementById("engine-select").value;
+            const formData = new FormData();
+            formData.append("engine", engine);
+            formData.append("top_k", topK);
+            if (engine === "classic") {
+                formData.append("metric", metric);
+                formData.append("mode", mode);
+                formData.append("color_weight", colorWeight);
+                formData.append("texture_weight", textureWeight);
+            }
+
+            if (activeTab === "upload") {
+                if (!currentUploadedFile) {
+                    alert("Veuillez sélectionner ou glisser une image d'abord.");
+                    return;
+                }
+                formData.append("file", currentUploadedFile);
+            } else {
+                if (!currentSelectedImagePath) {
+                    alert("Veuillez choisir une image de test.");
+                    return;
+                }
+                formData.append("image_path", currentSelectedImagePath);
+            }
+
+            // Affichage loader
+            document.getElementById("results-placeholder").classList.add("hidden");
+            document.getElementById("results-grid").classList.add("hidden");
+            document.getElementById("search-loader").classList.remove("hidden");
+
+            try {
+                const response = await fetch("/api/search", {
+                    method: "POST",
+                    body: formData
+                });
+                const data = await response.json();
+
+                document.getElementById("search-loader").classList.add("hidden");
+
+                if (data.status !== "success") {
+                    document.getElementById("results-placeholder").classList.remove("hidden");
+                    alert("Erreur lors de la recherche : " + (data.error || "Inconnue"));
+                    return;
+                }
+
+                renderQueryAnalysis(data);
+                renderResults(data);
+            } catch (err) {
+                document.getElementById("search-loader").classList.add("hidden");
+                document.getElementById("results-placeholder").classList.remove("hidden");
+                alert("Erreur réseau : " + err.message);
+            }
+        }
+
+        function renderQueryAnalysis(data) {
+            const card = document.getElementById("query-analysis-card");
+            card.classList.remove("hidden");
+
+            document.getElementById("query-result-img").src = data.query_image_url;
+            document.getElementById("query-cat-badge").innerText = data.query_category || "Upload";
+            document.getElementById("query-cat-badge").className = `absolute -bottom-2 left-1/2 -translate-x-1/2 text-white text-[10px] font-bold px-2 py-0.5 rounded-full whitespace-nowrap shadow ${data.query_category ? 'bg-blue-600' : 'bg-purple-600'}`;
+
+            const engineLabel = ENGINE_LABELS[data.engine] || data.engine;
+            const metricLabel = METRIC_LABELS[data.metric] || data.metric;
+            const modeLabel = MODE_LABELS[data.mode] || data.mode;
+            let configText = `Moteur appliqué : ${engineLabel} · ${metricLabel} · ${modeLabel} · Top ${data.top_k}`;
+            if (data.color_weight !== undefined && data.texture_weight !== undefined) {
+                configText += ` · couleur ${Math.round(data.color_weight * 100)}% / texture ${Math.round(data.texture_weight * 100)}%`;
+            }
+            document.getElementById("applied-config").innerText = configText;
+            document.getElementById("query-analysis-title").innerHTML = data.engine === "cnn"
+                ? '<i class="fa-solid fa-brain text-emerald-600"></i> Requête CNN EfficientNetB0'
+                : '<i class="fa-solid fa-fingerprint text-blue-600"></i> Signature visuelle de la requête';
+
+            const classicStats = document.getElementById("classic-signature-stats");
+            if (data.engine === "classic") {
+                classicStats.classList.remove("hidden");
+                if (data.hsv_mean) {
+                    document.getElementById("query-hsv-val").innerText = `H:${Math.round(data.hsv_mean[0])} S:${Math.round(data.hsv_mean[1])} V:${Math.round(data.hsv_mean[2])}`;
+                }
+                if (data.haralick) {
+                    document.getElementById("query-homog-val").innerText = data.haralick.homogeneity;
+                    document.getElementById("query-contrast-val").innerText = data.haralick.contrast;
+                    document.getElementById("query-energy-val").innerText = data.haralick.energy;
+                }
+            } else {
+                classicStats.classList.add("hidden");
+            }
+
+            document.getElementById("search-time-val").innerText = `${data.search_time_ms} ms`;
+
+            const precContainer = document.getElementById("precision-badge-container");
+            if (data.precision !== null) {
+                const pct = Math.round(data.precision * 100);
+                const color = pct >= 70 ? 'bg-emerald-100 text-emerald-800 border-emerald-300' : (pct >= 40 ? 'bg-amber-100 text-amber-800 border-amber-300' : 'bg-rose-100 text-rose-800 border-rose-300');
+                precContainer.innerHTML = `<span class="px-2 py-0.5 rounded-md text-[11px] font-bold border ${color}">Précision@${data.results.length} : ${pct}%</span>`;
+            } else {
+                precContainer.innerHTML = '';
+            }
+        }
+
+        function renderResults(data) {
+            const grid = document.getElementById("results-grid");
+            grid.innerHTML = "";
+            const engineLabel = ENGINE_LABELS[data.engine] || data.engine;
+            document.getElementById("results-count-badge").innerText = `${data.results.length} résultats · ${engineLabel} · ${data.search_time_ms} ms`;
+
+            data.results.forEach((item) => {
+                const card = document.createElement("div");
+                const isMatch = item.is_match;
+                const borderClass = isMatch ? 'border-emerald-500 ring-1 ring-emerald-300' : 'border-slate-200';
+                const badgeClass = isMatch ? 'bg-emerald-600 text-white' : 'bg-slate-700 text-slate-100';
+
+                card.className = `bg-white rounded-xl border ${borderClass} shadow-sm overflow-hidden flex flex-col group hover:shadow-md transition cursor-pointer`;
+                card.onclick = () => openModal(`/dataset-image/${item.path}`, `#${item.rank} - ${item.category}`, `Distance: ${item.distance} (${item.similarity_percent}%)`);
+
+                card.innerHTML = `
+                    <div class="relative overflow-hidden bg-slate-100 aspect-square">
+                        <img src="/dataset-image/${item.path}" alt="${item.category}" class="w-full h-full object-cover group-hover:scale-105 transition duration-300">
+                        <span class="absolute top-2 left-2 bg-black/70 text-white font-bold text-[10px] px-1.5 py-0.5 rounded backdrop-blur-sm">
+                            #${item.rank}
+                        </span>
+                        <span class="absolute top-2 right-2 ${item.similarity_percent > 70 ? 'bg-emerald-500' : 'bg-blue-600'} text-white font-semibold text-[10px] px-1.5 py-0.5 rounded shadow">
+                            ${item.similarity_percent}%
+                        </span>
+                    </div>
+                    <div class="p-2.5 flex-1 flex flex-col justify-between">
+                        <div>
+                            <div class="flex items-center justify-between gap-1 mb-1">
+                                <span class="text-xs font-bold text-slate-800 truncate" title="${item.category}">${item.category}</span>
+                                ${isMatch ? '<i class="fa-solid fa-circle-check text-emerald-500 text-xs shrink-0" title="Classe correspondante"></i>' : ''}
+                            </div>
+                            <p class="text-[10px] text-slate-400 font-mono truncate">${item.filename}</p>
+                        </div>
+                        <div class="mt-2 pt-2 border-t border-slate-100 flex items-center justify-between text-[11px]">
+                            <span class="text-slate-500">Dist:</span>
+                            <span class="font-mono font-semibold text-slate-700">${item.distance}</span>
+                        </div>
+                    </div>
+                `;
+                grid.appendChild(card);
+            });
+
+            grid.classList.remove("hidden");
+        }
+
+        function openModal(imgSrc, title, subtitle) {
+            document.getElementById("modal-img").src = imgSrc;
+            document.getElementById("modal-title").innerText = title;
+            document.getElementById("modal-subtitle").innerText = subtitle;
+            document.getElementById("image-modal").classList.remove("hidden");
+        }
+
+        function closeModal() {
+            document.getElementById("image-modal").classList.add("hidden");
+        }
+    </script>
+</body>
+</html>
